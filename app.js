@@ -349,6 +349,74 @@ async function renderSets() {
   };
 }
 
+// ---------- Añadir set completo ----------
+const bulk = { set: null, lastBatch: null };
+const normNum = (x) => { const t = String(x).trim().toUpperCase(); return /^\d+$/.test(t) ? String(parseInt(t, 10)) : t; };
+function parseMissing(txt) {
+  const out = new Set();
+  for (const part of String(txt).split(/[,;\s]+/).filter(Boolean)) {
+    const m = part.match(/^(\d+)-(\d+)$/);
+    if (m) { let a = +m[1], b = +m[2]; if (a > b) [a, b] = [b, a]; for (let i = a; i <= b && i - a < 500; i++) out.add(String(i)); }
+    else out.add(normNum(part));
+  }
+  return out;
+}
+function bulkPlan() {
+  const set = bulk.set; if (!set) return null;
+  const lang = $('bLang').value, off = set.cardCount?.official || 0, miss = parseMissing($('bMiss').value);
+  const owned = new Set(S.items.filter((it) => it.lang === lang && it.setId === set.id).map((it) => normNum(it.localId)));
+  const inRange = (c) => $('bSecret').checked || !off || !/^\d+$/.test(c.localId) || parseInt(c.localId, 10) <= off;
+  const cards = (set.cards || []).filter(inRange);
+  const add = cards.filter((c) => !miss.has(normNum(c.localId)) && !owned.has(normNum(c.localId)));
+  const all = new Set((set.cards || []).map((c) => normNum(c.localId)));
+  const invalid = [...miss].filter((x) => !all.has(x));
+  const secret = (set.cards || []).length - (set.cards || []).filter((c) => !off || !/^\d+$/.test(c.localId) || parseInt(c.localId, 10) <= off).length;
+  return { lang, add, invalid, off, secret, all: all.size, total: cards.length, missing: cards.filter((c) => miss.has(normNum(c.localId))).length, owned: cards.filter((c) => owned.has(normNum(c.localId))).length };
+}
+function bulkInfo() {
+  const p = bulkPlan(), b = $('bAdd');
+  b.dataset.armed = ''; b.textContent = 'Añadir';
+  if (!p) { b.disabled = true; return; }
+  if (!p.total) { $('bInfo').textContent = 'Este set no tiene cartas en la base de datos para este idioma. Añádelas a mano desde Buscar.'; b.disabled = true; return; }
+  const head = `Este set tiene ${p.all} cartas${p.secret ? ` (${p.off} normales + ${p.secret} secretas)` : ''}.`;
+  if (p.invalid.length) { $('bInfo').innerHTML = `${head}<br><b class="down">Estos números no existen en el set: ${esc(p.invalid.slice(0, 15).join(', '))}${p.invalid.length > 15 ? '…' : ''}</b>`; b.disabled = true; b.textContent = 'Corrige los números'; return; }
+  $('bInfo').textContent = `${head} Te faltan ${p.missing} · ya tenías ${p.owned} · se añadirán ${p.add.length}${p.secret && !$('bSecret').checked ? ' (sin las secretas)' : ''}`;
+  b.disabled = !p.add.length; if (p.add.length) b.textContent = `Añadir ${p.add.length} cartas`;
+}
+async function bulkLoadSets() {
+  const lang = $('bLang').value; $('bSet').innerHTML = '<option value="">Cargando…</option>'; bulk.set = null; bulkInfo();
+  try { const sets = (await getSets(lang)).slice().reverse();
+    $('bSet').innerHTML = '<option value="">Elige un set</option>' + sets.map((x) => `<option value="${esc(x.id)}">${esc(x.name)}${x.cardCount?.official ? ` (${x.cardCount.official})` : ''}</option>`).join(''); }
+  catch { $('bSet').innerHTML = '<option value="">No se pudieron cargar los sets</option>'; }
+}
+function initBulk() {
+  if (initBulk.done) return; initBulk.done = true;
+  $('bLang').innerHTML = Object.entries(LANGS).map(([k, l]) => `<option value="${k}">${l.name}</option>`).join('');
+  $('bLang').value = S.settings.scanLang || 'es';
+  $('bLang').onchange = bulkLoadSets;
+  $('bSet').onchange = async () => { bulk.set = null; bulkInfo(); const id = $('bSet').value; if (!id) return; $('bInfo').textContent = 'Cargando set…';
+    try { bulk.set = await getSet($('bLang').value, id); } catch { $('bInfo').textContent = 'No se pudo cargar el set.'; return; } bulkInfo(); };
+  $('bMiss').oninput = bulkInfo; $('bSecret').onchange = bulkInfo;
+  $('bAdd').onclick = async () => {
+    const b = $('bAdd'), p = bulkPlan(); if (!p || !p.add.length) return;
+    if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = `¿Añadir ${p.add.length} cartas? Pulsa otra vez`; return; }
+    b.dataset.armed = ''; b.disabled = true;
+    const batch = uid(), queue = p.add.slice(), done = []; let n = 0;
+    const work = async () => { while (queue.length) { const c = queue.shift();
+      try { const full = await getCard(p.lang, c.id); const it = itemFromCard(full, p.lang); it.batch = batch; done.push(it); } catch {}
+      b.textContent = `Añadiendo… ${++n}/${p.add.length}`; } };
+    await Promise.all(Array.from({ length: 6 }, work));
+    S.items.push(...done); bulk.lastBatch = { id: batch, n: done.length };
+    recordHistory(); await save(); render();
+    $('bMiss').value = ''; $('bUndo').hidden = !done.length; bulkInfo();
+    toast(done.length === p.add.length ? `${done.length} cartas añadidas` : `${done.length} de ${p.add.length} añadidas (algunas fallaron, vuelve a pulsar)`);
+  };
+  $('bUndo').onclick = async () => { const lb = bulk.lastBatch; if (!lb) return;
+    S.items = S.items.filter((it) => it.batch !== lb.id); bulk.lastBatch = null; $('bUndo').hidden = true;
+    recordHistory(); await save(); render(); bulkInfo(); toast(`${lb.n} cartas quitadas`); };
+  bulkLoadSets();
+}
+
 // ---------- Ajustes ----------
 function renderSettings() {
   $('factorRows').innerHTML = Object.entries(LANGS).map(([k, l]) => { const f = F[k]; return `<tr><td>${l.name}</td><td>${f.auto && f.n ? `<b>${f.v}</b> <span class="muted small">auto</span>` : `<input data-f="${k}" type="number" step="0.05" min="0" value="${S.settings.factors[k]?.v ?? 1}" inputmode="decimal">`}</td><td>${f.n}${f.n ? ` <button class="ghost" data-auto="${k}">${f.auto ? 'Fijar a mano' : 'Usar auto'}</button>` : ''}</td></tr>`; }).join('');
@@ -558,7 +626,7 @@ function show(view) {
   document.querySelectorAll('.view').forEach((v) => (v.hidden = v.id !== 'view-' + view));
   document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.view === view));
   if (view === 'scan') { startCam(); getOcr().then(() => { if (stream) $('scanStatus').textContent = 'Listo: encaja la carta en el marco y pulsa el botón amarillo'; }).catch(() => { $('scanStatus').textContent = 'No se pudo cargar el lector. Revisa la conexión.'; }); } else stopCam();
-  if (view === 'sets') renderSets();
+  if (view === 'sets') { initBulk(); renderSets(); }
   if (view === 'settings') renderSettings();
   if (view === 'collection') drawChart();
   scrollTo(0, 0);

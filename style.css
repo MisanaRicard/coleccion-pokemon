@@ -191,3 +191,13 @@ nav#tabs .scanbtn svg{width:26px;height:26px}
 nav#tabs button{font-size:10px}
 .price{font-weight:600}
 .rows li,.sets li,.panel,.pricebox,.stats div{border-radius:12px}
+
+/* Añadir set completo */
+.bulk{background:var(--s1);border-radius:16px;padding:14px;margin-bottom:14px}
+.bulk summary{font-weight:700;color:var(--y);cursor:pointer;min-height:28px;display:flex;align-items:center}
+.bulk .grid2{margin:10px 0}
+.blabel{display:grid;gap:4px;font-size:12px;color:var(--muted);font-weight:600}
+.bcheck{display:flex;gap:10px;align-items:center;font-size:14px;color:var(--muted);margin:12px 0 4px}
+.bcheck input{width:22px;min-height:22px;accent-color:var(--y)}
+.wide{width:100%}
+.bulk .ghost{margin-top:8px}

@@ -14,7 +14,7 @@
 <link rel="icon" href="icon-192.png?v=4">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
-<link rel="stylesheet" href="style.css?v=3">
+<link rel="stylesheet" href="style.css?v=4">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -127,6 +127,19 @@
   <!-- Sets -->
   <section id="view-sets" class="view" hidden>
     <h1>Sets</h1>
+    <details id="bulk" class="bulk">
+      <summary>Añadir set completo</summary>
+      <p class="muted small">Elige el set, escribe los números de las cartas que te faltan y se añaden todas las demás de golpe.</p>
+      <div class="grid2">
+        <label>Idioma<select id="bLang"></select></label>
+        <label>Set<select id="bSet"><option value="">Cargando…</option></select></label>
+      </div>
+      <label class="blabel">Me faltan (números)<input id="bMiss" type="text" inputmode="text" placeholder="p. ej. 12, 45, 101-103" autocomplete="off"></label>
+      <label class="bcheck"><input id="bSecret" type="checkbox"> Incluir también las secretas (por encima del número oficial)</label>
+      <p id="bInfo" class="muted small"></p>
+      <button id="bAdd" class="primary wide" disabled>Añadir</button>
+      <button id="bUndo" class="ghost wide" hidden>Deshacer lo último que añadí</button>
+    </details>
     <ul id="setList" class="sets"></ul>
   </section>
 
@@ -195,6 +208,6 @@
 <div id="toast" role="status" aria-live="polite"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js" defer></script>
-<script src="app.js?v=3" type="module"></script>
+<script src="app.js?v=4" type="module"></script>
 </body>
 </html>
