@@ -13,8 +13,8 @@
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="icon" href="icon-192.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@500;600;700;800&family=Inter:wght@400;500;600&display=swap">
-<link rel="stylesheet" href="style.css?v=2">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="style.css?v=3">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -30,38 +30,52 @@
 <main>
   <!-- Colección -->
   <section id="view-collection" class="view">
+    <header class="appbar">
+      <h1>Colección</h1>
+      <button id="refreshBtn" class="icon" aria-label="Actualizar precios"><svg><use href="#i-refresh"/></svg><span id="refreshTxt"></span></button>
+    </header>
     <div class="hero">
-      <div class="herotop">
-        <span class="lbl">Mi colección</span>
-        <button id="refreshBtn" class="icon" aria-label="Actualizar precios"><svg><use href="#i-refresh"/></svg><span id="refreshTxt"></span></button>
-      </div>
+      <span class="lbl">Valor de mercado</span>
       <strong id="totalValue" class="bigval">0,00 €</strong>
-      <div class="changes"><span id="totalDelta" class="pill"></span><span id="rangeLbl" class="muted small"></span></div>
+      <div class="changes"><span id="totalDelta"></span><span id="rangeLbl" class="muted"></span></div>
       <svg id="chart" class="chart" role="img" aria-label="Evolución del valor"></svg>
       <div class="seg" id="ranges">
         <button data-r="7">7D</button><button data-r="30" class="on">1M</button><button data-r="90">3M</button><button data-r="365">1A</button><button data-r="0">Todo</button>
       </div>
-      <div class="stats">
-        <div><span>Cartas</span><b id="stCards">0</b></div>
-        <div><span>Coste</span><b id="stCost">—</b></div>
-        <div><span>Ganancia</span><b id="stGain">—</b></div>
-      </div>
-      <p id="costNote" class="muted small"></p>
     </div>
+    <dl class="summary">
+      <div><dt>Cartas</dt><dd id="stCards">0</dd></div>
+      <div><dt>Coste</dt><dd id="stCost">—</dd></div>
+      <div><dt>Ganancia</dt><dd id="stGain">—</dd></div>
+    </dl>
+    <p id="costNote" class="note"></p>
 
+    <section id="moversBox" class="movers" hidden>
+      <div class="sechead"><h2>Movimientos de 30 días</h2></div>
+      <ul id="movers"></ul>
+    </section>
+
+    <div class="sechead" id="listHead">
+      <h2>Mis cartas <span id="listCount" class="muted"></span></h2>
+      <div class="viewtoggle" role="group" aria-label="Vista">
+        <button data-vw="list" class="on" aria-label="Lista"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+        <button data-vw="grid" aria-label="Cuadrícula"><svg><use href="#i-grid"/></svg></button>
+      </div>
+    </div>
     <div class="toolbar">
-      <label class="searchbox"><svg><use href="#i-search"/></svg><input id="q" type="search" placeholder="Buscar en tu colección" autocomplete="off"></label>
+      <label class="searchbox"><svg><use href="#i-search"/></svg><input id="q" type="search" placeholder="Buscar" autocomplete="off"></label>
       <select id="sort" aria-label="Orden">
-        <option value="value">Más valiosas</option>
+        <option value="value">Valor</option>
+        <option value="change">Variación 30 d</option>
+        <option value="gain">Ganancia</option>
+        <option value="loss">Pérdida</option>
         <option value="recent">Recientes</option>
-        <option value="gain">Más ganancia</option>
-        <option value="loss">Más pérdida</option>
         <option value="name">Nombre</option>
         <option value="set">Set y número</option>
       </select>
     </div>
     <div class="chips" id="langChips"></div>
-    <ul id="cardList" class="grid"></ul>
+    <ul id="cardList" class="list"></ul>
     <div id="emptyState" class="empty" hidden>
       <svg><use href="#i-scan"/></svg>
       <h3>Empieza tu colección</h3>
@@ -181,6 +195,6 @@
 <div id="toast" role="status" aria-live="polite"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js" defer></script>
-<script src="app.js?v=2" type="module"></script>
+<script src="app.js?v=3" type="module"></script>
 </body>
 </html>

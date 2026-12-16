@@ -77,6 +77,13 @@ function basePrice(it) {
   if (holoField) { const h = c.trendH ?? c.avg30H ?? c.avg7H ?? c.lowH; if (h) return h; }
   return c.trend ?? c.avg30 ?? c.avg ?? c.low ?? null;
 }
+// Variación de mercado en 30 días: tendencia actual frente a la media de 30 días de Cardmarket.
+function change30(it) {
+  const c = it.cm; if (!c) return null;
+  const holoField = it.variant === 'reverse' || (it.variant === 'holo' && it.variants.includes('normal'));
+  const now = holoField && c.trendH ? c.trendH : c.trend, old = holoField && c.avg30H ? c.avg30H : c.avg30;
+  return now && old ? (now - old) / old : null;
+}
 const condF = (it) => S.settings.cond[it.cond] ?? 1;
 
 function computeFactors() {
@@ -144,17 +151,32 @@ function langChips(el, sel, withAll, counts) {
   const ks = Object.keys(LANGS).filter((k) => !counts || counts[k]);
   el.innerHTML = (withAll ? `<button data-l="" class="${!sel ? 'on' : ''}">Todos</button>` : '') + ks.map((k) => `<button data-l="${k}" class="${sel === k ? 'on' : ''}">${LANGS[k].name}${counts ? ` · ${counts[k]}` : ''}</button>`).join('');
 }
+let viewMode = 'list';
+const pct = (x) => `${x >= 0 ? '+' : '−'}${Math.abs(x * 100).toFixed(1).replace('.', ',')} %`;
+function chgHtml(it) { const c = change30(it); return c == null ? '' : `<span class="chg ${c > 0.0005 ? 'up' : c < -0.0005 ? 'down' : ''}">${pct(c)}</span>`; }
 function cardLi(it, i) {
   const u = unitValue(it), q = it.qty || 1;
   const img = it.image ? `<img loading="lazy" src="${esc(imgUrl(it.image))}" alt="">` : `<span class="noimg">${esc(it.name)}</span>`;
-  let g = '';
-  if (it.paid != null && u.v != null) { const d = (u.v - it.paid) * q; g = `<span class="g ${d >= 0 ? 'up' : 'down'}">${sign(d)}${eur(Math.abs(d))}</span>`; }
-  else if (u.kind === 'estimado') g = '<span class="est">estimado</span>';
-  else if (u.kind === 'comprobado') g = '<span class="est">comprobado</span>';
+  let sub = '';
+  if (it.paid != null && u.v != null) { const d = (u.v - it.paid) * q; sub = `<span class="sub">costó ${eur(it.paid * q)} <span class="${d >= 0 ? 'up' : 'down'}">${sign(d)}${eur(Math.abs(d))}</span></span>`; }
+  else if (u.kind === 'estimado' || u.kind === 'comprobado') sub = `<span class="sub">${u.kind}</span>`;
+  const meta = `${esc(it.setName || '')} · ${esc(it.localId || '')}${it.official ? '/' + esc(it.official) : ''}`;
+  const tags = `<b>${esc(it.lang.toUpperCase())}</b>${it.variant !== 'normal' ? ' · ' + esc(VARIANTS[it.variant] || it.variant) : ''} · ${esc(it.cond)}${q > 1 ? ` · ×${q}` : ''}`;
   return `<li data-i="${i}"><div class="ph">${img}<span class="lang">${esc(it.lang.toUpperCase())}</span>${q > 1 ? `<span class="qty">×${q}</span>` : ''}</div>
-  <div class="nm">${esc(it.name)}</div><div class="meta">${esc(it.setName || '')} · ${esc(it.localId || '')}${it.official ? '/' + esc(it.official) : ''}${it.variant !== 'normal' ? ' · ' + esc(VARIANTS[it.variant] || it.variant) : ''}</div>
-  <div class="pr"><span class="val">${u.v == null ? 'Sin precio' : eur(u.v * q)}</span>${g}</div></li>`;
+  <div><div class="nm">${esc(it.name)}</div><div class="meta">${meta}</div><div class="meta">${tags}</div></div>
+  <div class="right"><span class="val">${u.v == null ? 'Sin precio' : eur(u.v * q)}</span>${chgHtml(it)}${sub}</div></li>`;
 }
+function renderMovers() {
+  const ms = S.items.map((it, i) => ({ it, i, c: change30(it), v: unitValue(it).v })).filter((m) => m.c != null && m.v >= 0.5 && Math.abs(m.c) >= 0.02)
+    .sort((a, b) => Math.abs(b.c) - Math.abs(a.c)).slice(0, 12);
+  $('moversBox').hidden = ms.length < 2;
+  $('movers').innerHTML = ms.map((m) => `<li data-i="${m.i}">${m.it.image ? `<img loading="lazy" src="${esc(imgUrl(m.it.image))}" alt="">` : '<img alt="">'}<div class="nm">${esc(m.it.name)}</div><div class="pr"><span>${eur(m.v)}</span><span class="${m.c >= 0 ? 'up' : 'down'}">${pct(m.c)}</span></div></li>`).join('');
+}
+$('movers').addEventListener('click', (e) => { const li = e.target.closest('li[data-i]'); if (li) openSheet(S.items[+li.dataset.i], false); });
+document.querySelector('.viewtoggle').onclick = (e) => { const b = e.target.closest('button[data-vw]'); if (!b) return; viewMode = b.dataset.vw; try { localStorage.setItem('pkmn:view', viewMode); } catch {} applyView(); };
+function applyView() { $('cardList').className = viewMode; document.querySelectorAll('.viewtoggle button').forEach((x) => x.classList.toggle('on', x.dataset.vw === viewMode)); }
+try { viewMode = localStorage.getItem('pkmn:view') || 'list'; } catch {}
+applyView();
 
 function render() {
   F = computeFactors();
@@ -162,7 +184,7 @@ function render() {
   $('totalValue').textContent = eur(tot);
   // cambio en el rango elegido
   const pts = rangePts(), dl = $('totalDelta');
-  if (pts.length > 1) { const d = tot - pts[0].v, pc = pts[0].v ? (d / pts[0].v) * 100 : 0; dl.textContent = `${sign(d)}${eur(Math.abs(d))} (${sign(d)}${Math.abs(pc).toFixed(1)} %)`; dl.className = 'pill ' + (d >= 0 ? 'up' : 'down'); $('rangeLbl').textContent = range ? `últimos ${range} días` : 'desde el inicio'; }
+  if (pts.length > 1) { const d = tot - pts[0].v, pc = pts[0].v ? (d / pts[0].v) * 100 : 0; dl.textContent = `${sign(d)}${eur(Math.abs(d))} (${pct(pc / 100)})`; dl.className = d >= 0 ? 'up' : 'down'; $('rangeLbl').textContent = range === 7 ? 'esta semana' : range === 30 ? 'este mes' : range === 90 ? 'en 3 meses' : range === 365 ? 'este año' : 'desde el inicio'; }
   else { dl.textContent = ''; $('rangeLbl').textContent = S.items.length ? 'La gráfica crece día a día' : ''; }
   const paid = S.items.reduce((s, it) => s + (it.paid || 0) * (it.qty || 1), 0);
   const withPaid = S.items.filter((it) => it.paid != null);
@@ -181,10 +203,12 @@ function render() {
   const val = (it) => (unitValue(it).v || 0) * (it.qty || 1);
   const gain = (it) => it.paid == null ? null : ((unitValue(it).v || 0) - it.paid) * (it.qty || 1);
   if (so === 'gain' || so === 'loss') list = list.filter(([it]) => gain(it) != null);
-  list.sort(([a], [b]) => so === 'gain' ? gain(b) - gain(a) : so === 'loss' ? gain(a) - gain(b) : so === 'value' ? val(b) - val(a) : so === 'recent' ? b.addedAt - a.addedAt : so === 'name' ? a.name.localeCompare(b.name) : (a.setId || '').localeCompare(b.setId || '') || (parseInt(a.localId) || 0) - (parseInt(b.localId) || 0));
+  list.sort(([a], [b]) => so === 'change' ? (change30(b) ?? -9) - (change30(a) ?? -9) : so === 'gain' ? gain(b) - gain(a) : so === 'loss' ? gain(a) - gain(b) : so === 'value' ? val(b) - val(a) : so === 'recent' ? b.addedAt - a.addedAt : so === 'name' ? a.name.localeCompare(b.name) : (a.setId || '').localeCompare(b.setId || '') || (parseInt(a.localId) || 0) - (parseInt(b.localId) || 0));
   $('cardList').innerHTML = list.slice(0, 400).map(([it, i]) => cardLi(it, i)).join('');
   $('emptyState').hidden = S.items.length > 0;
-  document.querySelector('#view-collection .toolbar').hidden = !S.items.length;
+  document.querySelector('#view-collection .toolbar').hidden = !S.items.length; $('listHead').hidden = !S.items.length;
+  $('listCount').textContent = list.length !== S.items.length ? `${list.length} de ${S.items.length}` : S.items.length || '';
+  renderMovers();
   drawChart();
   if (!$('view-sets').hidden) renderSets();
   if (!$('view-settings').hidden) renderSettings();
@@ -204,8 +228,8 @@ function drawChart() {
   const vs = pts.map((p) => p.v), min = Math.min(...vs), max = Math.max(...vs), span = max - min || 1;
   const x = (i) => 2 + (i * (w - 4)) / (pts.length - 1), y = (v) => 10 + (1 - (v - min) / span) * (hgt - 30);
   const d = pts.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(p.v).toFixed(1)}`).join('');
-  svg.innerHTML = `<defs><linearGradient id="gf" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="${col}" stop-opacity=".35"/><stop offset="1" stop-color="${col}" stop-opacity="0"/></linearGradient></defs>
-  <path d="${d} L${x(pts.length - 1)},${hgt - 18} L${x(0)},${hgt - 18}Z" fill="url(#gf)"/><path d="${d}" fill="none" stroke="${col}" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+  svg.innerHTML = `<defs><linearGradient id="gf" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="${col}" stop-opacity=".22"/><stop offset="1" stop-color="${col}" stop-opacity="0"/></linearGradient></defs>
+  <path d="${d} L${x(pts.length - 1)},${hgt - 18} L${x(0)},${hgt - 18}Z" fill="url(#gf)"/><path d="${d}" fill="none" stroke="${col}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
   <circle cx="${x(pts.length - 1)}" cy="${y(pts[pts.length - 1].v)}" r="4" fill="${col}"/>
   <text x="2" y="${hgt - 2}" font-size="11" fill="#8e8e93">${esc(pts[0].d.slice(8))}/${esc(pts[0].d.slice(5, 7))}</text><text x="${w - 2}" y="${hgt - 2}" font-size="11" text-anchor="end" fill="#8e8e93">hoy</text>`;
 }
@@ -234,7 +258,7 @@ function fillSheetPrice() {
     `Media Cardmarket ${eur(b)}${f !== 1 ? ` × idioma ${f}` : ''}${condF(it) !== 1 ? ` × estado ${condF(it)}` : ''}`;
   $('sCm').href = cmLink(it);
   const paid = parseFloat($('sPaid').value), q = Math.max(1, parseInt($('sQty').value) || 1), gEl = $('sGain');
-  if (paid >= 0 && u.v != null) { const g = (u.v - paid) * q; gEl.className = 'small g ' + (g >= 0 ? 'up' : 'down'); gEl.textContent = `Costó ${eur(paid * q)} · vale ${eur(u.v * q)} · ${g >= 0 ? 'ganas' : 'pierdes'} ${eur(Math.abs(g))}${paid > 0 ? ` (${Math.abs((g / (paid * q)) * 100).toFixed(0)} %)` : ''}`; }
+  if (paid >= 0 && u.v != null) { const g = (u.v - paid) * q; gEl.className = 'small g ' + (g >= 0 ? 'up' : 'down'); gEl.innerHTML = `<span class="muted" style="display:block;font-weight:500">Desde la compra (${eur(paid * q)})</span><span style="font-size:20px">${sign(g)}${eur(Math.abs(g))}</span>${paid > 0 ? `<span style="display:block">${pct(g / (paid * q))}</span>` : ''}`; }
   else { gEl.className = 'small muted'; gEl.textContent = 'Pon el precio de compra para ver si has ganado o perdido.'; }
 }
 function openSheet(item, isNew) {
