@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Mi colección Pokémon</title>
+<meta name="theme-color" content="#14213d">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Colección">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="icon" href="icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;600;800&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="top">
+  <div class="total">
+    <span class="lbl">Valor de la colección</span>
+    <strong id="totalValue">0,00 €</strong>
+    <span id="totalDelta" class="delta"></span>
+    <span id="costLine" class="cost"></span>
+  </div>
+  <button id="refreshBtn" class="ghost" aria-label="Actualizar precios">Actualizar</button>
+</header>
+
+<main>
+  <!-- Colección -->
+  <section id="view-collection" class="view">
+    <svg id="chart" class="chart" role="img" aria-label="Evolución del valor"></svg>
+    <p id="updatedInfo" class="muted small"></p>
+    <div class="filters">
+      <input id="q" type="search" placeholder="Buscar en tu colección" autocomplete="off">
+      <select id="fLang" aria-label="Idioma"><option value="">Todos los idiomas</option></select>
+      <select id="sort" aria-label="Orden">
+        <option value="value">Más valiosas</option>
+        <option value="recent">Recientes</option>
+        <option value="name">Nombre</option>
+        <option value="set">Set y número</option>
+        <option value="gain">Más ganancia</option>
+        <option value="loss">Más pérdida</option>
+      </select>
+    </div>
+    <p id="countInfo" class="muted small"></p>
+    <ul id="cardList" class="cards"></ul>
+    <div id="emptyState" class="empty" hidden>
+      <p>Todavía no tienes cartas. Pulsa <b>Escanear</b> o <b>Añadir</b> para empezar.</p>
+    </div>
+  </section>
+
+  <!-- Escanear -->
+  <section id="view-scan" class="view" hidden>
+    <div class="cam">
+      <video id="video" playsinline muted></video>
+      <div class="guide"><span>Encaja la carta aquí</span></div>
+      <canvas id="snap" hidden></canvas>
+    </div>
+    <div class="scanbar">
+      <label class="chip">Idioma
+        <select id="scanLang"></select>
+      </label>
+      <label class="chip"><input id="burst" type="checkbox"> Ráfaga</label>
+    </div>
+    <button id="shootBtn" class="primary big">Leer carta</button>
+    <label class="ghost photo">O hacer una foto<input id="photoInput" type="file" accept="image/*" capture="environment" hidden></label>
+    <p id="scanStatus" class="muted center"></p>
+    <ul id="scanResults" class="cards"></ul>
+  </section>
+
+  <!-- Añadir a mano -->
+  <section id="view-add" class="view" hidden>
+    <h2>Añadir carta</h2>
+    <div class="filters">
+      <input id="addQ" type="search" placeholder="Nombre de la carta, p. ej. Pikachu" autocomplete="off">
+      <input id="addNum" type="text" inputmode="numeric" placeholder="Nº (opcional)">
+      <select id="addLang" aria-label="Idioma"></select>
+    </div>
+    <button id="addSearch" class="primary">Buscar</button>
+    <p id="addStatus" class="muted"></p>
+    <ul id="addResults" class="cards"></ul>
+  </section>
+
+  <!-- Sets -->
+  <section id="view-sets" class="view" hidden>
+    <h2>Progreso por set</h2>
+    <ul id="setList" class="sets"></ul>
+  </section>
+
+  <!-- Ajustes -->
+  <section id="view-settings" class="view" hidden>
+    <h2>Precio por idioma</h2>
+    <p class="muted">Cardmarket da una media que mezcla idiomas europeos. Este factor ajusta el precio según el idioma de la carta. Se calcula solo con los precios que compruebes en Cardmarket; también puedes cambiarlo a mano.</p>
+    <table class="factors"><thead><tr><th>Idioma</th><th>Factor</th><th>Comprobadas</th></tr></thead><tbody id="factorRows"></tbody></table>
+    <h2>Estado de la carta</h2>
+    <p class="muted">Cuánto vale cada estado respecto a una carta Near Mint (estimación).</p>
+    <table class="factors"><tbody id="condRows"></tbody></table>
+    <h2>Copias y exportar</h2>
+    <div class="row">
+      <button id="exportCsv">Exportar CSV</button>
+      <button id="backup">Copia de seguridad</button>
+      <label class="button">Restaurar copia<input id="restore" type="file" accept="application/json,.json" hidden></label>
+    </div>
+    <p id="backupInfo" class="muted small"></p>
+    <p class="muted small">Datos de cartas y precios: TCGdex (Cardmarket, actualizado a diario). Esta app no está afiliada a Nintendo, The Pokémon Company ni Cardmarket.</p>
+  </section>
+</main>
+
+<nav id="tabs">
+  <button data-view="collection" class="on">Colección</button>
+  <button data-view="scan">Escanear</button>
+  <button data-view="add">Añadir</button>
+  <button data-view="sets">Sets</button>
+  <button data-view="settings">Ajustes</button>
+</nav>
+
+<!-- Ficha -->
+<dialog id="sheet">
+  <form method="dialog" id="sheetForm">
+    <div class="sheethead">
+      <img id="sImg" alt="">
+      <div>
+        <h3 id="sName"></h3>
+        <p id="sSet" class="muted small"></p>
+        <p id="sPrice" class="price"></p>
+        <p id="sPriceNote" class="muted small"></p>
+        <p id="sGain" class="small"></p>
+      </div>
+    </div>
+    <div class="grid2">
+      <label>Idioma<select id="sLang"></select></label>
+      <label>Variante<select id="sVariant"></select></label>
+      <label>Estado<select id="sCond"></select></label>
+      <label>Cantidad<input id="sQty" type="number" min="1" step="1" inputmode="numeric"></label>
+      <label>Precio de compra (€/u)<input id="sPaid" type="number" min="0" step="0.01" inputmode="decimal"></label>
+      <label>Precio comprobado (€/u)<input id="sManual" type="number" min="0" step="0.01" inputmode="decimal" placeholder="Opcional"></label>
+    </div>
+    <a id="sCm" class="ghost block" target="_blank" rel="noopener">Ver en Cardmarket en este idioma</a>
+    <div class="row end">
+      <button type="button" id="sDelete" class="danger">Eliminar</button>
+      <button type="button" id="sCancel">Cancelar</button>
+      <button type="button" id="sSave" class="primary">Guardar</button>
+    </div>
+  </form>
+</dialog>
+
+<div id="toast" role="status" aria-live="polite"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js" defer></script>
+<script src="app.js" type="module"></script>
+</body>
+</html>
