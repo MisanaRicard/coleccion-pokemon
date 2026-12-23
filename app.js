@@ -461,7 +461,7 @@ async function startCam(fromTap) {
   if (stream) { camUI(true); return; }
   if (!navigator.mediaDevices?.getUserMedia) { camUI(false, 'Este navegador no deja usar la cámara. Ábrela en Safari en el iPhone, o elige una foto.'); return; }
   $('camOn').disabled = true; $('camOn').textContent = 'Abriendo cámara…';
-  const tries = [{ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1440 } }, audio: false }, { video: { facingMode: 'environment' }, audio: false }, { video: true, audio: false }];
+  const tries = [{ video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } }, audio: false }, { video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1440 } }, audio: false }, { video: { facingMode: 'environment' }, audio: false }, { video: true, audio: false }];
   let err = null;
   for (const c of tries) { try { stream = await navigator.mediaDevices.getUserMedia(c); break; } catch (e) { err = e; if (e.name === 'NotAllowedError' || e.name === 'SecurityError') break; } }
   $('camOn').disabled = false; $('camOn').textContent = 'Activar cámara';
@@ -479,9 +479,13 @@ async function startCam(fromTap) {
   try { await v.play(); } catch {}
   try { const [t] = stream.getVideoTracks(); const cap = t.getCapabilities?.(); if (cap?.focusMode?.includes('continuous')) await t.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }); } catch {}
   camUI(true);
-  $('scanStatus').textContent = ocr ? 'Encaja la carta en el marco y pulsa el botón amarillo' : 'Preparando el lector…';
+  $('scanStatus').textContent = ocr ? 'Apunta a la carta: se lee sola' : 'Preparando el lector…';
 }
-function stopCam() { stream?.getTracks().forEach((t) => t.stop()); stream = null; clearInterval(burstTimer); burstTimer = null; $('burst').checked = false; }
+function stopCam() { stream?.getTracks().forEach((t) => t.stop()); stream = null; clearInterval(burstTimer); burstTimer = null; }
+// Escaneo automático: mientras la cámara está abierta, intenta leer la carta sin pulsar nada (como las apps de escáner).
+let autoLast = { id: '', t: 0 }, autoPrev = '', autoPause = 0;
+function autoTick() { if (Date.now() > autoPause && stream && !scanning && !$('view-scan').hidden && !$('sheet').open && !document.hidden && ocr) doScan(null, true); }
+setInterval(autoTick, 900);
 async function getOcr() {
   if (ocr) return ocr;
   if (!ocrLoading) ocrLoading = (async () => {
@@ -513,6 +517,7 @@ function cropCard(src, sw, sh, fromVideo) {
 }
 function strip(card, y0, y1, x0 = 0, x1 = 1, k = 2.4, bin = false) {
   const s = document.createElement('canvas'), w = (x1 - x0) * card.width, h = (y1 - y0) * card.height;
+  k = Math.min(k, 2400 / w);
   s.width = w * k; s.height = h * k; const ctx = s.getContext('2d', { willReadFrequently: true });
   ctx.imageSmoothingQuality = 'high'; ctx.drawImage(card, x0 * card.width, y0 * card.height, w, h, 0, 0, s.width, s.height);
   const d = ctx.getImageData(0, 0, s.width, s.height), p = d.data;
@@ -525,13 +530,13 @@ function similarity(a, b) {
   const grams = (s) => { const g = new Set(); for (let i = 0; i < s.length - 1; i++) g.add(s.slice(i, i + 2)); return g; };
   const A = grams(a), B = grams(b); let n = 0; A.forEach((x) => B.has(x) && n++); return (2 * n) / (A.size + B.size || 1);
 }
-function detectLang(text) {
-  const t = text.toLowerCase();
-  const m = text.match(/\b(EN|ES|FR|DE|IT|PT)\b/); if (m) return m[1].toLowerCase();
-  const kw = { es: ['debilidad', 'resistencia', 'retirada', 'ilustr'], en: ['weakness', 'resistance', 'retreat', 'illus'], fr: ['faiblesse', 'retraite'], de: ['schwache', 'resistenz', 'ruckzug'], it: ['debolezza', 'ritirata'], pt: ['fraqueza', 'recuo'] };
-  const tn = t.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+function detectLang(text, codeText = '') {
+  // Código de idioma impreso junto al número (p. ej. «SVI ES 001/198»): solo se mira en la franja de abajo.
+  const m = codeText.match(/\b(EN|ES|FR|DE|IT|PT)\b\s*[\dO]{1,3}\s*\//); if (m) return m[1].toLowerCase();
+  const kw = { es: ['debilidad', 'resistencia', 'retirada', 'ilustr', 'pokemon basico', 'evoluciona'], en: ['weakness', 'resistance', 'retreat', 'illus', 'evolves'], fr: ['faiblesse', 'retraite'], de: ['schwache', 'resistenz', 'ruckzug'], it: ['debolezza', 'ritirata'], pt: ['fraqueza', 'recuo'] };
+  const tn = text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
   let best = null, bs = 0; for (const [l, ws] of Object.entries(kw)) { const s = ws.filter((w) => tn.includes(w)).length; if (s > bs) { bs = s; best = l; } }
-  return best;
+  return bs >= 1 ? best : null;
 }
 
 // Lee "136/189" aunque el OCR se coma la barra ("136189") o confunda dígitos parecidos; valida el total contra los sets reales.
@@ -549,17 +554,96 @@ function parseNumbers(text, totals) {
   for (const m of t.matchAll(/(?<![\d©])(\d{4,6})(?!\d)/g)) { const d = m[1]; for (let i = 1; i <= 3 && i <= d.length - 2; i++) add(d.slice(0, i), d.slice(i), 0.06); }
   return out;
 }
-async function identify(card) {
+
+// Copia la imagen (foto o fotograma) a un canvas, sin pasar de maxSide píxeles por lado.
+function toCanvas(src, sx, sy, sw, sh, maxSide) {
+  const k = Math.min(1, maxSide / Math.max(sw, sh)), c = document.createElement('canvas');
+  c.width = Math.round(sw * k); c.height = Math.round(sh * k);
+  const ctx = c.getContext('2d', { willReadFrequently: true }); ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(src, sx, sy, sw, sh, 0, 0, c.width, c.height); return c;
+}
+// Busca dónde está la carta a partir de las palabras que ha leído el OCR en la imagen entera.
+function locateCard(words, W, H) {
+  const ok = (words || []).filter((x) => x.confidence > 50 && /[A-Za-zÀ-ÿ]{3,}|\d+\/\d+/.test(x.text));
+  if (ok.length < 4) return null;
+  const q = (arr, p) => { const a = arr.slice().sort((x, y) => x - y); return a[Math.min(a.length - 1, Math.max(0, Math.round(p * (a.length - 1))))]; };
+  const x0 = q(ok.map((x) => x.bbox.x0), 0.05), x1 = q(ok.map((x) => x.bbox.x1), 0.95), y0 = q(ok.map((x) => x.bbox.y0), 0.03), y1 = q(ok.map((x) => x.bbox.y1), 0.97);
+  const bw = x1 - x0, bh = y1 - y0; if (bw < W * 0.12 || bh < H * 0.12) return null;
+  let cw = bw / 0.84, ch = cw * 88 / 63; if (bh > ch * 0.92) { ch = bh / 0.9; cw = ch * 63 / 88; }
+  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+  return { x: cx - cw / 2, y: cy - ch / 2, w: cw, h: ch };
+}
+function cardFromBox(src, box) {
+  const c = $('snap'), W = Math.round(Math.max(720, Math.min(1000, box.w))), H = Math.round(W * 88 / 63); c.width = W; c.height = H; const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H); ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(src, box.x, box.y, box.w, box.h, 0, 0, W, H); return c;
+}
+
+// Detecta la carta en la imagen: la carta tiene mucho más detalle (bordes, texto, dibujo) que la mesa o la mano.
+function detectCard(src) {
+  const sm = toCanvas(src, 0, 0, src.width, src.height, 480), W = sm.width, H = sm.height, k = src.width / W;
+  const p = sm.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, W, H).data, g = new Float32Array(W * H);
+  for (let i = 0, j = 0; i < p.length; i += 4, j++) g[j] = 0.3 * p[i] + 0.59 * p[i + 1] + 0.11 * p[i + 2];
+  const B = 8, bw = Math.floor(W / B), bh = Math.floor(H / B), e = new Float32Array(bw * bh);
+  for (let by = 0; by < bh; by++) for (let bx = 0; bx < bw; bx++) { let s = 0;
+    for (let y = by * B; y < by * B + B; y++) for (let x = bx * B; x < bx * B + B; x++) { const i = y * W + x; if (x + 1 < W && y + 1 < H) s += Math.abs(g[i + 1] - g[i]) + Math.abs(g[i + W] - g[i]); }
+    e[by * bw + bx] = s / (B * B); }
+  // color medio de cada bloque y color del fondo (mediana de los bloques del borde)
+  const col = new Float32Array(bw * bh * 3);
+  for (let by = 0; by < bh; by++) for (let bx = 0; bx < bw; bx++) { let r = 0, gg = 0, b = 0;
+    for (let y = by * B; y < by * B + B; y++) for (let x = bx * B; x < bx * B + B; x++) { const i = (y * W + x) * 4; r += p[i]; gg += p[i + 1]; b += p[i + 2]; }
+    const j = (by * bw + bx) * 3; col[j] = r / 64; col[j + 1] = gg / 64; col[j + 2] = b / 64; }
+  const border = []; for (let by = 0; by < bh; by++) for (let bx = 0; bx < bw; bx++) if (by === 0 || bx === 0 || by === bh - 1 || bx === bw - 1) border.push(by * bw + bx);
+  const med = [0, 1, 2].map((c) => { const a = border.map((j) => col[j * 3 + c]).sort((x, y) => x - y); return a[a.length >> 1]; });
+  const cd = (j) => Math.hypot(col[j * 3] - med[0], col[j * 3 + 1] - med[1], col[j * 3 + 2] - med[2]);
+  // umbral de Otsu
+  const max = Math.max(...e) || 1, hist = new Array(64).fill(0); e.forEach((v) => hist[Math.min(63, Math.floor((v / max) * 64))]++);
+  let sum = 0, sumB = 0, wB = 0, best = 0, th = 0; hist.forEach((h, i) => (sum += i * h));
+  for (let i = 0; i < 64; i++) { wB += hist[i]; if (!wB) continue; const wF = e.length - wB; if (!wF) break; sumB += i * hist[i]; const mB = sumB / wB, mF = (sum - sumB) / wF, v = wB * wF * (mB - mF) ** 2; if (v > best) { best = v; th = i; } }
+  const on = new Uint8Array(bw * bh); e.forEach((v, i) => (on[i] = (v / max) * 64 > th || cd(i) > 55 ? 1 : 0));
+  // cierre: rellena huecos dentro de la carta
+  const dil = new Uint8Array(on.length); for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) { let m = 0; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const yy = y + dy, xx = x + dx; if (yy >= 0 && yy < bh && xx >= 0 && xx < bw && on[yy * bw + xx]) m = 1; } dil[y * bw + x] = m; }
+  const lab = new Int32Array(on.length).fill(-1); let bestC = null;
+  for (let i = 0; i < dil.length; i++) { if (!dil[i] || lab[i] >= 0) continue; const st = [i]; lab[i] = i; let n = 0, x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1;
+    while (st.length) { const c = st.pop(), x = c % bw, y = (c / bw) | 0; n++; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const xx = x + dx, yy = y + dy, j = yy * bw + xx; if (xx >= 0 && xx < bw && yy >= 0 && yy < bh && dil[j] && lab[j] < 0) { lab[j] = i; st.push(j); } } }
+    if (!bestC || n > bestC.n) bestC = { n, x0, y0, x1, y1 }; }
+  if (!bestC || bestC.n < bw * bh * 0.03) return null;
+  const x = bestC.x0 * B, y = bestC.y0 * B, w = (bestC.x1 - bestC.x0 + 1) * B, h = (bestC.y1 - bestC.y0 + 1) * B, r = h / w;
+  if (r < 1.0 || r > 1.9) return null;
+  const m = 0.035; // margen: los bloques pueden recortar el borde de la carta, donde va el número
+  return { x: (x - w * m) * k, y: (y - h * m) * k, w: w * (1 + 2 * m) * k, h: h * (1 + 2 * m) * k };
+}
+// Escaneo completo: 1) lee la imagen entera para encontrar la carta y su número, 2) recorta la carta y lee nombre y número de cerca.
+async function identifyImage(full, guideBox) {
+  const center = () => { const r = 63 / 88, W = full.width, H = full.height; let cw, ch; if (W / H > r) { ch = H * 0.96; cw = ch * r; } else { cw = W * 0.96; ch = cw / r; } return { x: (W - cw) / 2, y: (H - ch) / 2, w: cw, h: ch }; };
+  const det = detectCard(full), box1 = det || guideBox || center(); 
+  let res = await identify(cardFromBox(full, box1));
+  if (res.cands.length && (res.cands.length === 1 || res.cands[0].s > 0.6)) return res;
+  // Segundo intento: lee la imagen entera para encontrar el número y situar la carta por su texto.
+  const w = await getOcr();
+  await w.setParameters({ tessedit_pageseg_mode: '11', tessedit_char_whitelist: '' });
+  const small = toCanvas(full, 0, 0, full.width, full.height, 1600), k = full.width / small.width;
+  const d = (await w.recognize(small)).data;
+  await w.setParameters({ tessedit_pageseg_mode: '6' });
+  let box2 = locateCard(d.words, small.width, small.height);
+  box2 = box2 ? { x: box2.x * k, y: box2.y * k, w: box2.w * k, h: box2.h * k } : box1;
+  const res2 = await identify(cardFromBox(full, box2), d.text || '');
+  const sc = (r) => (r.cands.length ? r.cands[0].s + (r.cands.length === 1 ? 0.5 : 0) : -1);
+  return sc(res2) > sc(res) ? res2 : res;
+}
+async function identify(card, extra = '') {
   const w = await getOcr();
   const bottom = (await w.recognize(strip(card, 0.82, 1))).data.text;
   const lang0 = ['ja', 'ko'].includes($('scanLang').value) ? $('scanLang').value : null;
   const mid = (await w.recognize(strip(card, 0.68, 0.86))).data.text;
-  const langGuess = lang0 || detectLang(bottom + ' ' + mid) || $('scanLang').value;
+  const langGuess = lang0 || detectLang(extra + ' ' + bottom + ' ' + mid, bottom) || $('scanLang').value;
   const totals = new Set((await getSets(langGuess)).map((s) => s.cardCount?.official).filter(Boolean));
-  let nums = parseNumbers(bottom, totals);
+  let nums = parseNumbers(extra, totals).concat(parseNumbers(bottom, totals));
   await w.setParameters({ tessedit_char_whitelist: '0123456789/', tessedit_pageseg_mode: '11' });
-  for (const [y0, x1, k, bin] of [[0.86, 0.6, 4, false], [0.82, 0.6, 3, true], [0.88, 0.55, 4, true], [0.8, 1, 3, false]]) {
-    nums = nums.concat(parseNumbers((await w.recognize(strip(card, y0, 1, 0, x1, k, bin))).data.text, totals));
+  // El número va abajo a la izquierda en cartas modernas y abajo a la derecha en las antiguas.
+  for (const [y0, x0, x1, k, bin] of [[0.86, 0, 0.6, 4, false], [0.86, 0.45, 1, 4, false], [0.82, 0, 0.6, 3, true], [0.82, 0.45, 1, 3, true], [0.88, 0, 0.55, 4, true], [0.8, 0, 1, 3, false]]) {
+    nums = nums.concat(parseNumbers((await w.recognize(strip(card, y0, 1, x0, x1, k, bin))).data.text, totals));
     if (nums.some((n) => n.w >= 0.12)) break;
   }
   await w.setParameters({ tessedit_char_whitelist: '', tessedit_pageseg_mode: '6' });
@@ -567,9 +651,10 @@ async function identify(card) {
   nums = [...seenN.values()].sort((x, y) => y.w - x.w).slice(0, 6);
   const lang = langGuess;
   const top = (await w.recognize(strip(card, 0.0, 0.17, 0.02, 0.85))).data.text;
+  const extraWords = extra.split(/\s+/).map((x) => x.replace(/[^A-Za-zÀ-ÿ'\-]/g, '')).filter((x) => x.length > 3);
   const lines = top.split('\n').map((s) => s.replace(/[^A-Za-zÀ-ÿ0-9 '\-.]/g, '').trim()).filter((l) => l.length > 2 && !/evolu|evolv|entwick|fase|stage|basic|b[aá]sico/i.test(l));
   const nameGuess = lines.join(' | ');
-  const nameScore = (n) => Math.max(0, ...lines.map((l) => Math.max(similarity(n, l), ...l.split(/\s+/).filter((x) => x.length > 3).map((x) => similarity(n, x) * 0.9))));
+  const nameScore = (n) => Math.max(0, ...lines.map((l) => Math.max(similarity(n, l), ...l.split(/\s+/).filter((x) => x.length > 3).map((x) => similarity(n, x) * 0.9))), ...extraWords.map((x) => similarity(n.split(/\s+/)[0], x) * 0.85));
   if (!nums.length) return { lang, nameGuess, cands: [], reason: 'No se ha leído el número de la carta (p. ej. 025/165).' };
   const allSets = await getSets(lang), tries = [];
   for (const n of nums) {
@@ -590,27 +675,45 @@ function showScan(res) {
   $('scanResults').innerHTML = scanCands.map((c, i) => `<li data-s="${i}"${i === 0 ? ' class="best"' : ''}>${c.image ? `<img src="${esc(imgUrl(c.image))}" alt="">` : '<img alt="">'}<div><div class="nm">${esc(c.name)}</div><div class="meta">${esc(c.set?.name)} · ${esc(c.localId)}/${esc(c.set?.cardCount?.official)}</div><div class="meta">${esc(LANGS[res.lang]?.name || res.lang)}</div></div><div class="val">${eur(pickPricing(c)?.trend)}</div></li>`).join('');
   scanCands.lang = res.lang;
 }
-async function doScan(source) {
+// Zona del fotograma que corresponde al marco amarillo, con margen alrededor.
+function guideRect(v) {
+  const sw = v.videoWidth, sh = v.videoHeight, box = v.getBoundingClientRect(), g = document.querySelector('.guide').getBoundingClientRect();
+  const scale = Math.max(box.width / sw, box.height / sh), offX = (box.width - sw * scale) / 2, offY = (box.height - sh * scale) / 2;
+  const gx = (g.left - box.left - offX) / scale, gy = (g.top - box.top - offY) / scale, gw = g.width / scale, gh = g.height / scale;
+  const m = 0.25, x = Math.max(0, gx - gw * m), y = Math.max(0, gy - gh * m);
+  return { x, y, w: Math.min(sw - x, gw * (1 + 2 * m)), h: Math.min(sh - y, gh * (1 + 2 * m)), gx, gy, gw, gh };
+}
+async function doScan(source, auto = false) {
   if (scanning) return; scanning = true; $('shootBtn').disabled = true; $('shootBtn').classList.add('busy');
   try {
     let card;
-    if (source) card = cropCard(source, source.naturalWidth || source.width, source.naturalHeight || source.height, false);
-    else { const v = $('video'); if (!stream || !v.videoWidth) { scanning = false; $('shootBtn').disabled = false; return startCam(true); } card = cropCard(v, v.videoWidth, v.videoHeight, true); }
-    $('scanStatus').textContent = 'Leyendo…';
-    const res = await identify(card);
+    let full, guideBox = null;
+    if (source) full = toCanvas(source, 0, 0, source.naturalWidth || source.width, source.naturalHeight || source.height, 3000);
+    else {
+      const v = $('video'); if (!stream || !v.videoWidth) { scanning = false; $('shootBtn').disabled = false; return startCam(true); }
+      const r = guideRect(v); full = toCanvas(v, r.x, r.y, r.w, r.h, 3000); const kk = full.width / r.w;
+      guideBox = { x: (r.gx - r.x) * kk, y: (r.gy - r.y) * kk, w: r.gw * kk, h: r.gh * kk };
+    }
+    if (!auto) $('scanStatus').textContent = 'Leyendo…';
+    const res = await identifyImage(full, guideBox);
     window.__lastScan = { lang: res.lang, name: res.nameGuess, num: res.num, total: res.total };
-    showScan(res);
     const burst = $('burst').checked;
-    if (!res.cands.length) { $('scanStatus').textContent = res.reason + ' Prueba con más luz, más cerca, o usa Añadir.'; return; }
+    if (!(auto && !res.cands.length)) showScan(res);
+    if (!res.cands.length) { if (auto) autoPrev = ''; $('scanStatus').textContent = auto ? 'Buscando la carta… ponla dentro del marco, con luz y sin reflejos' : res.reason + ' Prueba con más luz o escribe el número abajo.'; return; }
     const top = res.cands[0];
-    if (burst && (res.cands.length === 1 || top.s > 0.6)) {
+    const sure = res.cands.length === 1 || top.s > 0.6;
+    // En automático, si no está segura, enseña las opciones y espera a que elijas.
+    if (auto && !sure) { if (autoPrev === top.c.id) return; autoPrev = top.c.id; autoPause = Date.now() + 8000; $('scanStatus').textContent = 'He leído el número: ¿cuál es tu carta? Tócala abajo'; navigator.vibrate?.(30); return; }
+    if (auto && !burst && autoLast.id === top.c.id && Date.now() - autoLast.t < 10000) return;
+    if (auto) { autoLast = { id: top.c.id, t: Date.now() }; document.querySelector('.guide').classList.add('found'); setTimeout(() => document.querySelector('.guide').classList.remove('found'), 900); navigator.vibrate?.(40); }
+    if (burst && sure) {
       if (lastAdded.id === top.c.id && Date.now() - lastAdded.t < 8000) { $('scanStatus').textContent = 'Misma carta: pasa a la siguiente.'; return; }
       const it = itemFromCard(top.c, res.lang); S.items.push(it); lastAdded = { id: top.c.id, t: Date.now() };
       recordHistory(); await save(); render(); navigator.vibrate?.(60);
       $('scanStatus').textContent = `Añadida: ${it.name} (${it.localId}/${it.official}). Siguiente carta…`; toast(`${it.name} añadida`);
-    } else if (res.cands.length === 1 || top.s > 0.6) { $('scanStatus').textContent = ''; openSheet(itemFromCard(top.c, res.lang), true); }
+    } else if (sure) { $('scanStatus').textContent = ''; openSheet(itemFromCard(top.c, res.lang), true); }
     else { $('scanStatus').textContent = 'Hay varias posibles: elige la tuya abajo'; $('scanResults').scrollIntoView({ behavior: 'smooth' }); }
-  } catch (e) { console.error('scan', e); $('scanStatus').textContent = e.message === 'nocam' ? 'La cámara no está lista.' : 'No se pudo leer. Revisa la conexión e inténtalo de nuevo.'; }
+  } catch (e) { console.error('scan', e); if (auto) return; $('scanStatus').textContent = e.message === 'nocam' ? 'La cámara no está lista.' : 'No se pudo leer. Revisa la conexión e inténtalo de nuevo.'; }
   finally { scanning = false; $('shootBtn').disabled = false; $('shootBtn').classList.remove('busy'); }
 }
 $('shootBtn').onclick = () => doScan();
@@ -618,14 +721,30 @@ $('camOn').onclick = () => startCam(true);
 $('photoInput2').onchange = (e) => $('photoInput').onchange(e);
 $('photoInput').onchange = (e) => { const f = e.target.files[0]; if (!f) return; const img = new Image(); img.onload = () => { doScan(img); URL.revokeObjectURL(img.src); }; img.src = URL.createObjectURL(f); e.target.value = ''; };
 $('scanResults').addEventListener('click', (e) => { const li = e.target.closest('li[data-s]'); if (li) openSheet(itemFromCard(scanCands[+li.dataset.s], scanCands.lang), true); });
-$('burst').onchange = () => { clearInterval(burstTimer); burstTimer = $('burst').checked ? setInterval(() => !scanning && stream && doScan(), 1800) : null; if ($('burst').checked) getOcr(); };
+$('burst').onchange = () => { $('scanStatus').textContent = $('burst').checked ? 'Añadir seguido: cada carta que leas se añade sola. Pasa a la siguiente cuando vibre.' : ''; };
+// Búsqueda por número escrito a mano
+$('numForm').onsubmit = async (e) => {
+  e.preventDefault();
+  const m = $('scanNum').value.match(/([A-Za-z]*\d+)\s*\/\s*([A-Za-z]*\d+)/) || $('scanNum').value.match(/^\s*(\d+)\s*$/);
+  if (!m) { $('scanStatus').textContent = 'Escribe el número como aparece abajo en la carta, p. ej. 136/189'; return; }
+  const lang = $('scanLang').value, num = String(parseInt(m[1], 10) || m[1]), total = m[2] ? parseInt(m[2], 10) : null;
+  $('scanStatus').textContent = 'Buscando…';
+  try {
+    const sets = (await getSets(lang)).filter((x) => !total || x.cardCount?.official === total).slice(-40);
+    const found = (await Promise.all(sets.flatMap((st) => [...new Set([`${st.id}-${num}`, `${st.id}-${num.padStart(3, '0')}`])].map((id) => getCard(lang, id).catch(() => null))))).filter(Boolean);
+    const uniq = [...new Map(found.map((c) => [c.id, c])).values()].reverse();
+    showScan({ lang, cands: uniq.map((c) => ({ c, s: 0 })) });
+    $('scanStatus').textContent = uniq.length ? (uniq.length === 1 ? '' : 'Elige tu carta abajo') : `No encuentro la ${num}${total ? '/' + total : ''} en ${LANGS[lang].name}. Revisa el idioma arriba.`;
+    if (uniq.length === 1) openSheet(itemFromCard(uniq[0], lang), true); else $('scanResults').scrollIntoView({ behavior: 'smooth' });
+  } catch { $('scanStatus').textContent = 'No se pudo buscar. Revisa la conexión.'; }
+};
 $('scanLang').onchange = async () => { S.settings.scanLang = $('scanLang').value; await save(); };
 
 // ---------- Navegación ----------
 function show(view) {
   document.querySelectorAll('.view').forEach((v) => (v.hidden = v.id !== 'view-' + view));
   document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.view === view));
-  if (view === 'scan') { startCam(); getOcr().then(() => { if (stream) $('scanStatus').textContent = 'Listo: encaja la carta en el marco y pulsa el botón amarillo'; }).catch(() => { $('scanStatus').textContent = 'No se pudo cargar el lector. Revisa la conexión.'; }); } else stopCam();
+  if (view === 'scan') { startCam(); getOcr().then(() => { if (stream) $('scanStatus').textContent = 'Apunta a la carta: se lee sola'; }).catch(() => { $('scanStatus').textContent = 'No se pudo cargar el lector. Revisa la conexión.'; }); } else stopCam();
   if (view === 'sets') { initBulk(); renderSets(); }
   if (view === 'settings') renderSettings();
   if (view === 'collection') drawChart();

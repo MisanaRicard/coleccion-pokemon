@@ -14,7 +14,7 @@
 <link rel="icon" href="icon-192.png?v=4">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
-<link rel="stylesheet" href="style.css?v=4">
+<link rel="stylesheet" href="style.css?v=5">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -93,7 +93,7 @@
       <canvas id="snap" hidden></canvas>
       <div class="camtop">
         <label class="glass">Idioma <select id="scanLang"></select></label>
-        <label class="glass"><input id="burst" type="checkbox"> Ráfaga</label>
+        <label class="glass"><input id="burst" type="checkbox"> Añadir seguido</label>
       </div>
       <div id="camOff" class="camoff">
         <svg><use href="#i-scan"/></svg>
@@ -108,6 +108,10 @@
         <span class="round-spacer"></span>
       </div>
     </div>
+    <form id="numForm" class="numsearch">
+      <input id="scanNum" type="text" inputmode="text" autocomplete="off" placeholder="¿No la lee? Escribe el número: 136/189">
+      <button class="primary" type="submit">Buscar</button>
+    </form>
     <ul id="scanResults" class="rows"></ul>
   </section>
 
@@ -208,6 +212,6 @@
 <div id="toast" role="status" aria-live="polite"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js" defer></script>
-<script src="app.js?v=4" type="module"></script>
+<script src="app.js?v=5" type="module"></script>
 </body>
 </html>
